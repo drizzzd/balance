@@ -6,8 +6,7 @@
   var STEP = 15; // qualifying activity credit increment, minutes
 
   var RULES = {
-    gaming: { weekday: 60, weekend: 120 },
-    otherWeekday: 60,
+    screenWeekday: 120,               // 60 gaming + 60 other, now one shared allowance
     earnedCap: { weekday: 60, weekend: 180 },
     sleepMinimum: 480
   };
@@ -38,8 +37,7 @@
   ];
 
   var DEFAULT_CONFIG = {
-    weekendOtherMinutes: 60,         // "to be agreed" — configurable
-    weekendEarnedGamingOnly: false,  // the PDF lists weekend earned time under gaming; the brief allows either
+    weekendScreenMinutes: 180,       // 120 gaming + 60 other; configurable
     trainingEnabled: true,
     trainingDays: [2, 4],            // Tuesday, Thursday
     trainingMinutes: 60,
@@ -61,12 +59,12 @@
   function freshDay(key) {
     return {
       date: key,
-      sessions: [],      // {id, type:'gaming'|'other', ms, startedAt, endedAt, manual, note}
+      sessions: [],      // {id, type:'screen', ms, startedAt, endedAt, manual, note}
       activities: [],    // {id, cat, desc, minutes, approved, source:'timer'|'manual'|'training'}
       checklist: {},
       bedtime: '', wake: '',
       training: { done: false, exception: '' },
-      exceptions: [],    // {id, text, gaming, other}
+      exceptions: [],    // {id, text, minutes}
       noSchool: false,
       ack: false, parentReviewed: false,
       alerted: {}
@@ -87,10 +85,21 @@
   function normalize(s, now) {
     var d = defaultState(now);
     if (!s || typeof s !== 'object') return d;
-    s.config = Object.assign({}, DEFAULT_CONFIG, s.config || {});
+    var oldCfg = s.config || {};
+    s.config = Object.assign({}, DEFAULT_CONFIG, oldCfg);
+    if (oldCfg.weekendScreenMinutes === undefined && oldCfg.weekendOtherMinutes !== undefined) s.config.weekendScreenMinutes = 120 + (+oldCfg.weekendOtherMinutes || 0);
+    delete s.config.weekendOtherMinutes; delete s.config.weekendEarnedGamingOnly;
     s.agreement = Object.assign({ cashAt: null, dadAt: null }, s.agreement || {});
     s.day = s.day && s.day.date ? Object.assign(freshDay(s.day.date), s.day) : d.day;
     if (s.timer === undefined) s.timer = null;
+    // one shared screen-time model: fold any older gaming/other records into "screen"
+    s.day.sessions.forEach(function (x) { x.type = 'screen'; });
+    s.day.exceptions.forEach(function (e) {
+      if (e.minutes === undefined) e.minutes = (+e.gaming || 0) + (+e.other || 0);
+      delete e.gaming; delete e.other;
+    });
+    if (s.timer && s.timer.kind !== 'activity') s.timer.kind = 'screen';
+    var al = s.day.alerted || {}; s.day.alerted = { screen: !!(al.screen || al.gaming || al.other) };
     return s;
   }
 
@@ -173,15 +182,14 @@
   function compute(state, now) {
     var day = state.day, cfg = state.config, t = state.timer;
     var weekend = isWeekendKey(day.date);
-    var extraG = 0, extraO = 0;
-    day.exceptions.forEach(function (e) { extraG += +e.gaming || 0; extraO += +e.other || 0; });
-    var gG = (weekend ? RULES.gaming.weekend : RULES.gaming.weekday) + extraG;
-    var oG = (weekend ? (+cfg.weekendOtherMinutes || 0) : RULES.otherWeekday) + extraO;
+    var extra = 0;
+    day.exceptions.forEach(function (e) { extra += +e.minutes || 0; });
+    var guaranteed = (weekend ? (+cfg.weekendScreenMinutes || 0) : RULES.screenWeekday) + extra;
 
-    var usedMs = { gaming: 0, other: 0 };
-    day.sessions.forEach(function (s) { usedMs[s.type] += s.ms; });
-    if (t && (t.kind === 'gaming' || t.kind === 'other')) usedMs[t.kind] += timerElapsed(t, now);
-    var gU = usedMs.gaming / MIN, oU = usedMs.other / MIN;
+    var usedMs = 0;
+    day.sessions.forEach(function (s) { usedMs += s.ms; });
+    if (t && t.kind === 'screen') usedMs += timerElapsed(t, now);
+    var used = usedMs / MIN;
 
     var actTotal = 0, approvedTotal = 0, cats = {};
     day.activities.forEach(function (a) {
@@ -192,27 +200,21 @@
     var cap = weekend ? RULES.earnedCap.weekend : RULES.earnedCap.weekday;
     var earnedApproved = Math.min(cap, approvedTotal);
     var earnedPotential = Math.min(cap, actTotal);
-    var otherEarnable = !(weekend && cfg.weekendEarnedGamingOnly);
 
-    // Guaranteed minutes are used first; anything beyond draws on the shared, approved earned pool.
-    var gOver = Math.max(0, gU - gG), oOver = Math.max(0, oU - oG);
-    var earnedDemand = gOver + (otherEarnable ? oOver : 0);
-    var earnedUsedGaming = Math.min(gOver, earnedApproved);
-    var earnedUsedOther = otherEarnable ? Math.min(oOver, earnedApproved - earnedUsedGaming) : 0;
-    var earnedUsed = earnedUsedGaming + earnedUsedOther;
-    var earnedLeft = Math.max(0, earnedApproved - earnedDemand);
-    var overLimit = Math.max(0, earnedDemand - earnedApproved) + (otherEarnable ? 0 : oOver);
-
-    var gRem = Math.max(0, gG - gU) + earnedLeft;
-    var oRem = Math.max(0, oG - oU) + (otherEarnable ? earnedLeft : 0);
+    // Guaranteed minutes are used first, then approved earned minutes.
+    var over = Math.max(0, used - guaranteed);
+    var earnedUsed = Math.min(over, earnedApproved);
+    var earnedLeft = Math.max(0, earnedApproved - over);
+    var overLimit = Math.max(0, over - earnedApproved);
+    var remaining = Math.max(0, guaranteed - used) + earnedLeft;
 
     var cl = checklistStatus(day);
     var morning = isSchoolMorning(state, now);
 
     return {
       weekend: weekend,
-      gaming: { guaranteed: gG, used: gU, remaining: gRem, earnedUsed: earnedUsedGaming, extra: extraG },
-      other: { guaranteed: oG, used: oU, remaining: oRem, earnedUsed: earnedUsedOther, extra: extraO, earnable: otherEarnable },
+      screen: { guaranteed: guaranteed, used: used, remaining: remaining, earnedUsed: earnedUsed, extra: extra,
+        total: guaranteed + earnedApproved },
       earned: { cap: cap, approved: earnedApproved, potential: earnedPotential, pending: Math.max(0, earnedPotential - earnedApproved),
         used: earnedUsed, left: earnedLeft },
       overLimit: overLimit,
@@ -230,7 +232,7 @@
 
   function canStart(state, kind, now) {
     if (state.timer) {
-      var names = { gaming: 'gaming', other: 'other screens', activity: 'activity' };
+      var names = { screen: 'screen time', activity: 'activity' };
       return { ok: false, reason: 'End your ' + names[state.timer.kind] + ' timer first. Only one timer can run at a time.' };
     }
     if (kind === 'activity') return { ok: true };
@@ -240,7 +242,7 @@
         ? 'Less than eight hours of sleep — skip morning screens today. Screens open again after ' + fmtClock(state.config.schoolMorningEnds) + '.'
         : 'Finish the Morning Preflight Checklist first.' };
     }
-    if (c[kind].remaining < 1 / 60) return { ok: false, reason: 'No ' + (kind === 'gaming' ? 'gaming' : 'other screen') + ' time remaining today.' };
+    if (c.screen.remaining < 1 / 60) return { ok: false, reason: 'No screen time remaining today.' };
     return { ok: true };
   }
 
@@ -286,11 +288,10 @@
     return true;
   }
 
-  function editSession(state, id, minutes, type) {
+  function editSession(state, id, minutes) {
     var s = state.day.sessions.filter(function (x) { return x.id === id; })[0];
     if (!s) return false;
     s.ms = Math.max(0, Math.round(+minutes || 0)) * MIN;
-    if (type) s.type = type;
     s.edited = true;
     return true;
   }
@@ -371,21 +372,17 @@
     var c = compute(state, now), d = state.day;
     var date = parseKey(d.date).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
     var lines = ['Balance — ' + date + ' (' + (c.weekend ? 'weekend' : 'weekday') + ')', ''];
-    lines.push('Gaming used: ' + fmtMin(c.gaming.used) + ' of ' + c.gaming.guaranteed + ' guaranteed');
-    lines.push('Other screens used: ' + fmtMin(c.other.used) + ' of ' + c.other.guaranteed + ' guaranteed');
+    lines.push('Screen time used: ' + fmtMin(c.screen.used) + ' (' + c.screen.guaranteed + ' guaranteed)');
     var catParts = Object.keys(c.categoryMinutes).map(function (k) { return catName(k, true) + ' ' + c.categoryMinutes[k]; });
     lines.push('Qualifying activity: ' + fmtMin(c.activityMinutes) + (catParts.length ? ' (' + catParts.join(', ') + ')' : ''));
     lines.push('Earned minutes: ' + Math.round(c.earned.approved) + ' approved' + (c.earned.pending ? ', ' + Math.round(c.earned.pending) + ' awaiting approval' : '') + ', ' + Math.round(c.earned.used) + ' used');
-    lines.push('Remaining: gaming ' + fmtMin(c.gaming.remaining) + ', other screens ' + fmtMin(c.other.remaining));
+    lines.push('Screen time remaining: ' + fmtMin(c.screen.remaining));
     if (c.overLimit >= 1) lines.push('Over limit by: ' + fmtMin(c.overLimit));
     lines.push('Morning checklist: ' + (c.schoolDay ? c.checklist.count + '/' + c.checklist.total + (c.checklist.complete ? ' complete' : '') : 'not a school day'));
     if (c.checklist.sleepMins !== null) lines.push('Sleep reported: ' + fmtSleep(c.checklist.sleepMins));
     if (c.training) lines.push('Morning training: ' + (d.training.done ? 'completed' : d.training.exception ? 'excused (' + d.training.exception + ')' : 'not completed'));
     d.exceptions.forEach(function (e) {
-      var bits = [];
-      if (+e.gaming) bits.push('+' + e.gaming + ' gaming');
-      if (+e.other) bits.push('+' + e.other + ' other');
-      lines.push('Agreed exception: ' + e.text + (bits.length ? ' (' + bits.join(', ') + ')' : ''));
+      lines.push('Agreed exception: ' + e.text + (+e.minutes ? ' (+' + e.minutes + ' min)' : ''));
     });
     lines.push('');
     lines.push((d.ack ? '✓ ' : '☐ ') + 'I confirm that my log is accurate and reflects genuine effort.');

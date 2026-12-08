@@ -83,7 +83,7 @@
   }
   function timerTitle(c, n) {
     var t = state.timer, el = C.fmtClockMs(C.timerElapsed(t, n));
-    return el + ' · ' + (t.kind === 'gaming' ? 'Gaming' : t.kind === 'other' ? 'Screens' : 'Activity');
+    return el + ' · ' + (t.kind === 'screen' ? 'Screen time' : 'Activity');
   }
 
   /* Today */
@@ -93,7 +93,7 @@
     h += preflightCard(c);
     h += timerCard(c, n);
     if (c.training) h += trainingCard();
-    h += balanceCard('gaming', c, n) + balanceCard('other', c, n) + earnedCard(c);
+    h += screenCard(c, n) + earnedCard(c);
     if (c.overLimit >= 1) h += '<div class="card warn"><h3>Over today\'s limit by ' + C.fmtMin(c.overLimit) + '</h3><p class="small muted" style="margin-top:4px">Log it honestly — talk it through with Dad when you review the day.</p></div>';
     h += screenLogCard();
     h += flexibilityCard(c);
@@ -146,8 +146,8 @@
         '<p class="small muted">' + (t.desc ? esc(t.desc) + ' · ' : '') + 'Credit so far: ' + credit + ' min (15-minute blocks)</p>' +
         '<div class="btns">' + pause + '<button class="btn primary" data-action="timer-end">' + I.stop + 'Finish</button></div></div>';
     }
-    var rem = c[t.kind].remaining * C.MIN, over = rem <= 0;
-    return '<div class="card timer' + (over ? ' over' : '') + '"><div class="row between"><span class="small" style="font-weight:600">' + (t.kind === 'gaming' ? 'Gaming' : 'Other screens') + '</span>' +
+    var rem = c.screen.remaining * C.MIN, over = rem <= 0;
+    return '<div class="card timer' + (over ? ' over' : '') + '"><div class="row between"><span class="small" style="font-weight:600">' + 'Screen time</span>' +
       (t.paused ? '<span class="pill">Paused</span>' : '<span class="small muted">Elapsed</span>') + '</div>' +
       '<div class="clock">' + C.fmtClockMs(el) + '</div>' +
       '<p class="small muted">' + (over ? 'Time\'s up — please end this session.' : C.fmtClockMs(rem) + ' remaining') + '</p>' +
@@ -166,20 +166,19 @@
       }).join('') + '</div></div>';
   }
 
-  function balanceCard(kind, c, n) {
-    var b = c[kind], label = kind === 'gaming' ? 'Gaming' : 'Other screens';
-    var total = b.used + b.remaining, pct = total > 0 ? Math.min(100, b.used / total * 100) : (b.used > 0 ? 100 : 0);
-    var running = state.timer && state.timer.kind === kind;
-    var can = C.canStart(state, kind, n);
-    var earnedNote = kind === 'other' && !b.earnable ? 'earned time is for gaming on weekends' : (c.earned.left >= 1 ? '+ ' + minsLeft(c.earned.left) + ' earned available' : 'no earned time available yet');
-    var h = '<div class="card"><div class="row between"><h2>' + label + '</h2><span class="small muted num">' + b.guaranteed + ' min guaranteed' + '</span></div>' +
+  function screenCard(c, n) {
+    var b = c.screen, total = b.used + b.remaining, pct = total > 0 ? Math.min(100, b.used / total * 100) : (b.used > 0 ? 100 : 0);
+    var running = state.timer && state.timer.kind === 'screen';
+    var can = C.canStart(state, 'screen', n);
+    var earnedNote = c.earned.left >= 1 ? '+ ' + minsLeft(c.earned.left) + ' earned included' : 'no earned time yet';
+    var h = '<div class="card"><div class="row between"><h2>Screen time</h2><span class="small muted num">' + b.guaranteed + ' min guaranteed</span></div>' +
       '<div style="margin-top:12px" class="big">' + minsLeft(b.remaining) + '<small>min left</small></div>' +
       '<div class="bar' + (b.remaining <= 0 && b.used > 0 ? ' over' : '') + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
-      '<div class="meta"><span class="num">Used ' + C.fmtMin(b.used) + (b.earnedUsed >= 1 ? ' (' + Math.round(b.earnedUsed) + ' earned)' : '') + '</span><span>' + earnedNote + '</span></div>';
-    if (kind === 'other') h += '<p class="hint">TV, streaming, YouTube, social media and recreational browsing on any device. Family movie time doesn\'t count.</p>';
+      '<div class="meta"><span class="num">Used ' + C.fmtMin(b.used) + (b.earnedUsed >= 1 ? ' (' + Math.round(b.earnedUsed) + ' earned)' : '') + '</span><span>' + earnedNote + '</span></div>' +
+      '<p class="hint">Gaming, TV, streaming, YouTube, social media and recreational browsing on any device — use it however you like. Family movie time doesn\'t count.</p>';
     if (running) h += '<div class="btns"><span class="pill green" style="justify-content:center;min-height:44px">Running now</span></div>';
     else {
-      h += '<div class="btns"><button class="btn primary" data-action="start" data-kind="' + kind + '"' + (can.ok ? '' : ' disabled') + '>' + I.play + 'Start ' + (kind === 'gaming' ? 'Gaming' : 'Other Screens') + '</button></div>';
+      h += '<div class="btns"><button class="btn primary" data-action="start" data-kind="screen"' + (can.ok ? '' : ' disabled') + '>' + I.play + 'Start Screen Time</button></div>';
       if (!can.ok && !state.timer) h += '<p class="hint warn">' + esc(can.reason) + '</p>';
     }
     return h + '</div>';
@@ -192,7 +191,7 @@
       '<div class="bar green"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
       '<div class="meta"><span class="num">Earned ' + Math.round(e.approved) + ' · used ' + Math.round(e.used) + '</span><span>' + C.fmtMin(c.activityMinutes) + ' activity</span></div>';
     if (e.pending >= 1) h += '<p class="hint">' + Math.round(e.pending) + ' min waiting for parent approval. <button class="linkbtn" data-action="tab" data-tab="log">Review</button></p>';
-    else if (!c.activityMinutes) h += '<p class="hint">Every minute of qualifying activity earns one minute — shared between gaming and other screens.</p>';
+    else if (!c.activityMinutes) h += '<p class="hint">Every minute of qualifying activity earns one more minute of screen time.</p>';
     h += '<div class="btns"><button class="btn" data-action="open-activity" data-mode="timer">' + I.play + 'Start Activity</button><button class="btn" data-action="open-activity" data-mode="log">' + I.plus + 'Log Time</button></div>';
     return h + '</div>';
   }
@@ -206,7 +205,7 @@
       s.slice().reverse().forEach(function (x) {
         var when = x.startedAt ? new Date(x.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Manual entry';
         h += '<button class="item" style="background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;width:100%" data-action="edit-session" data-id="' + x.id + '">' +
-          '<div class="grow"><div class="title">' + (x.type === 'gaming' ? 'Gaming' : 'Other screens') + '</div><div class="sub">' + when + (x.note ? ' · ' + esc(x.note) : '') + (x.edited ? ' · corrected' : '') + '</div></div>' +
+          '<div class="grow"><div class="title">Screen time</div><div class="sub">' + when + (x.note ? ' · ' + esc(x.note) : '') + (x.edited ? ' · corrected' : '') + '</div></div>' +
           '<span class="num" style="font-weight:600">' + C.fmtMin(x.ms / C.MIN) + '</span>' + I.chevron + '</button>';
       });
       h += '</div>';
@@ -221,8 +220,7 @@
     if (d.exceptions.length) {
       h += '<div class="list" style="margin-top:10px">';
       d.exceptions.forEach(function (e) {
-        var bits = []; if (+e.gaming) bits.push('+' + e.gaming + ' gaming'); if (+e.other) bits.push('+' + e.other + ' other screens');
-        h += '<div class="item"><div class="grow"><div class="title">' + esc(e.text) + '</div><div class="sub">' + (bits.join(' · ') || 'Agreed together') + '</div></div>' +
+        h += '<div class="item"><div class="grow"><div class="title">' + esc(e.text) + '</div><div class="sub">' + (+e.minutes ? '+' + e.minutes + ' min screen time' : 'Agreed together') + '</div></div>' +
           '<button class="mini" data-action="del-exception" data-id="' + e.id + '" aria-label="Remove">Remove</button></div>';
       });
       h += '</div>';
@@ -234,11 +232,10 @@
 
   function summaryCard(c) {
     var d = state.day, rows = [
-      ['Gaming used', C.fmtMin(c.gaming.used)],
-      ['Other screens used', C.fmtMin(c.other.used)],
+      ['Screen time used', C.fmtMin(c.screen.used)],
       ['Qualifying activity', C.fmtMin(c.activityMinutes)],
       ['Earned minutes used', C.fmtMin(c.earned.used) + ' of ' + Math.round(c.earned.approved)],
-      ['Remaining', 'Gaming ' + minsLeft(c.gaming.remaining) + ' · Other ' + minsLeft(c.other.remaining)],
+      ['Screen time remaining', C.fmtMin(c.screen.remaining)],
       ['Morning checklist', c.schoolDay ? c.checklist.count + ' of ' + c.checklist.total : 'Not a school day']
     ];
     if (c.training) rows.push(['Morning training', d.training.done ? 'Completed' : d.training.exception ? 'Excused · ' + d.training.exception : 'Not yet']);
@@ -333,13 +330,13 @@
     var h = '<div class="stack">';
     h += '<div class="card tint"><div class="eyebrow" style="color:var(--accent-text)">The Balance Plan</div><p class="statement" style="margin-top:6px">Confidence, connection and personal accountability.</p>' +
       '<p class="hint" style="color:var(--accent-text)">' + (review ? 'Two-week trial · review together on <b>' + keyToLabel(review, { weekday: 'long', month: 'long', day: 'numeric' }) + '</b>' : 'Two-week trial · the review date is set once Cash and Dad have both agreed') + '</p></div>';
-    h += sec('01', 'Purpose', '<p>Build a balanced, fulfilling life through activities that develop confidence, skills, independence and meaningful relationships. Gaming and other recreational screens are one part of that life.</p>');
+    h += sec('01', 'Purpose', '<p>Build a balanced, fulfilling life through activities that develop confidence, skills, independence and meaningful relationships. Recreational screen time is one part of that life.</p>');
     h += sec('02', 'Recreational screen time',
-      '<table class="allow"><tr><th></th><th>Gaming</th><th>Other screens</th><th>Earned</th></tr>' +
-      '<tr><td><b>Mon–Fri</b></td><td>60 min</td><td>60 min</td><td>Up to 60 min</td></tr>' +
-      '<tr><td><b>Sat–Sun</b></td><td>120 min</td><td>' + cfg.weekendOtherMinutes + ' min</td><td>Up to 180 min' + (cfg.weekendEarnedGamingOnly ? ' (gaming)' : '') + '</td></tr></table>' +
-      '<p style="margin-top:12px">Two separate guaranteed allowances that never need to be earned. Gaming on any device counts as gaming. TV, streaming, YouTube, social media, recreational browsing and general entertainment on any device count as other screens. Schoolwork and necessary communication are excluded.</p>' +
-      '<p><b>Earn more time.</b> One minute of qualifying activity earns one additional minute, tracked in 15-minute blocks. Use earned minutes for either allowance' + (cfg.weekendEarnedGamingOnly ? ' (gaming only on weekends)' : '') + ', but never count the same minutes twice. Guaranteed minutes are used first.</p>' +
+      '<table class="allow"><tr><th></th><th>Guaranteed</th><th>Earned (extra)</th></tr>' +
+      '<tr><td><b>Mon–Fri</b></td><td>120 min</td><td>Up to 60 min</td></tr>' +
+      '<tr><td><b>Sat–Sun</b></td><td>' + cfg.weekendScreenMinutes + ' min</td><td>Up to 180 min</td></tr></table>' +
+      '<p style="margin-top:12px">One shared allowance that never needs to be earned. It covers gaming and all other recreational screens — TV, streaming, YouTube, social media, recreational browsing and general entertainment on any device — used in any mix. Schoolwork and necessary communication are excluded.</p>' +
+      '<p><b>Earn more time.</b> One minute of qualifying activity earns one additional minute of screen time, tracked in 15-minute blocks. Guaranteed minutes are used first, then earned minutes.</p>' +
       '<p>Nothing carries over — each day starts fresh.</p>');
     h += sec('03', 'Weekly commitments',
       (cfg.trainingEnabled ? '<p><b>Tuesday and Thursday:</b> attend the football team\'s morning weightlifting sessions until spring sports begin. These sessions count toward earned time. Illness, injury and canceled sessions are reasonable exceptions.</p>' : '<p>Morning weightlifting sessions are currently turned off (spring sports have begun).</p>') +
@@ -431,7 +428,7 @@
     var t = state.timer;
     if (t) {
       var el = C.timerElapsed(t, n);
-      h += '<div class="card timer"><div class="row between"><span class="small" style="font-weight:600">' + (t.kind === 'activity' ? esc(C.catName(t.cat)) : t.kind === 'gaming' ? 'Gaming' : 'Other screens') + '</span><span class="pill">' + (t.paused ? 'Paused' : 'Running') + '</span></div>' +
+      h += '<div class="card timer"><div class="row between"><span class="small" style="font-weight:600">' + (t.kind === 'activity' ? esc(C.catName(t.cat)) : 'Screen time') + '</span><span class="pill">' + (t.paused ? 'Paused' : 'Running') + '</span></div>' +
         '<div class="clock">' + C.fmtClockMs(el) + '</div><p class="small muted">' + (t.kind === 'activity' ? (t.desc ? esc(t.desc) + ' · ' : '') + 'activity timer when sent' : 'elapsed when sent') + '</p></div>';
     }
     if (c.schoolDay) {
@@ -440,9 +437,9 @@
         '<div style="margin-top:6px">' + checkItems(c.checklist, true) + '</div></div>';
     }
     if (c.training) h += '<div class="card"><div class="row between"><h3>' + esc(state.config.trainingLabel) + '</h3><span class="pill' + (d.training.done ? ' green' : '') + '">' + (d.training.done ? 'Completed' : d.training.exception ? 'Excused · ' + esc(d.training.exception) : 'Not yet') + '</span></div></div>';
-    ['gaming', 'other'].forEach(function (kind) {
-      var b = c[kind], total = b.used + b.remaining, pct = total > 0 ? Math.min(100, b.used / total * 100) : 0;
-      h += '<div class="card"><div class="row between"><h2>' + (kind === 'gaming' ? 'Gaming' : 'Other screens') + '</h2><span class="small muted num">' + b.guaranteed + ' min guaranteed</span></div>' +
+    ['screen'].forEach(function () {
+      var b = c.screen, total = b.used + b.remaining, pct = total > 0 ? Math.min(100, b.used / total * 100) : 0;
+      h += '<div class="card"><div class="row between"><h2>Screen time</h2><span class="small muted num">' + b.guaranteed + ' min guaranteed</span></div>' +
         '<div style="margin-top:12px" class="big">' + minsLeft(b.remaining) + '<small>min left</small></div>' +
         '<div class="bar' + (b.remaining <= 0 && b.used > 0 ? ' over' : '') + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
         '<div class="meta"><span class="num">Used ' + C.fmtMin(b.used) + (b.earnedUsed >= 1 ? ' (' + Math.round(b.earnedUsed) + ' earned)' : '') + '</span></div></div>';
@@ -462,11 +459,10 @@
     h += '</div>';
     h += '<div class="card"><h3>Screen log</h3>' + (d.sessions.length ? '<div class="list" style="margin-top:6px">' + d.sessions.slice().reverse().map(function (x) {
       var when = x.startedAt ? new Date(x.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Manual entry';
-      return '<div class="item"><div class="grow"><div class="title">' + (x.type === 'gaming' ? 'Gaming' : 'Other screens') + '</div><div class="sub">' + when + (x.note ? ' · ' + esc(x.note) : '') + (x.edited ? ' · corrected' : '') + '</div></div><span class="num" style="font-weight:600">' + C.fmtMin(x.ms / C.MIN) + '</span></div>';
+      return '<div class="item"><div class="grow"><div class="title">Screen time</div><div class="sub">' + when + (x.note ? ' · ' + esc(x.note) : '') + (x.edited ? ' · corrected' : '') + '</div></div><span class="num" style="font-weight:600">' + C.fmtMin(x.ms / C.MIN) + '</span></div>';
     }).join('') + '</div>' : '<p class="empty">No finished sessions.</p>') + '</div>';
     if (d.exceptions.length) h += '<div class="card"><h3>Agreed exceptions</h3><div class="list" style="margin-top:6px">' + d.exceptions.map(function (x) {
-      var bits = []; if (+x.gaming) bits.push('+' + x.gaming + ' gaming'); if (+x.other) bits.push('+' + x.other + ' other');
-      return '<div class="item"><div class="grow"><div class="title">' + esc(x.text) + '</div><div class="sub">' + (bits.join(' · ') || 'Agreed together') + '</div></div></div>';
+      return '<div class="item"><div class="grow"><div class="title">' + esc(x.text) + '</div><div class="sub">' + (+x.minutes ? '+' + x.minutes + ' min screen time' : 'Agreed together') + '</div></div></div>';
     }).join('') + '</div></div>';
     h += '<div class="card"><h3>Accountability</h3><div style="margin-top:6px">' +
       '<div class="sumrow"><span class="muted">Log confirmed accurate by Cash</span><b>' + (d.ack ? 'Yes' : 'Not yet') + '</b></div>' +
@@ -503,7 +499,6 @@
       if (editing) h += '<div class="btns"><button class="btn danger" data-action="delete-activity">Delete entry</button></div>';
     } else if (sheet === 'session') {
       h = sheetHead(d.id ? 'Correct session' : 'Add screen time');
-      h += '<div class="field"><span>Type</span><div class="seg"><button type="button" class="' + (d.type === 'gaming' ? 'on' : '') + '" data-action="pick-type" data-type="gaming">Gaming</button><button type="button" class="' + (d.type === 'other' ? 'on' : '') + '" data-action="pick-type" data-type="other">Other screens</button></div></div>';
       h += '<label class="field"><span>Minutes</span><input class="input num" type="number" inputmode="numeric" min="0" max="900" data-field="minutes" value="' + d.minutes + '"></label>';
       if (!d.id) h += '<label class="field"><span>Note (optional)</span><input class="input" data-field="note" maxlength="60" placeholder="e.g. Forgot to start the timer" value="' + esc(d.note || '') + '"></label>';
       h += '<p class="hint">Use this for time you didn\'t track, or to fix a timer left running.</p>';
@@ -512,8 +507,7 @@
     } else if (sheet === 'exception') {
       h = sheetHead('Agreed exception');
       h += '<label class="field"><span>What did you agree on?</span><input class="input" data-field="text" maxlength="80" placeholder="e.g. Online game night with friends" value="' + esc(d.text || '') + '"></label>';
-      h += '<div class="row" style="gap:10px"><label class="field" style="flex:1"><span>Extra gaming (min)</span><input class="input num" type="number" inputmode="numeric" min="0" max="600" data-field="gaming" value="' + (d.gaming || 0) + '"></label>' +
-        '<label class="field" style="flex:1"><span>Extra other (min)</span><input class="input num" type="number" inputmode="numeric" min="0" max="600" data-field="other" value="' + (d.other || 0) + '"></label></div>';
+      h += '<label class="field"><span>Extra screen time (min)</span><input class="input num" type="number" inputmode="numeric" min="0" max="600" data-field="minutes" value="' + (d.minutes || 0) + '"></label>';
       h += '<p class="hint">Applies to today only. Leave the minutes at 0 to simply record the agreement.</p>';
       h += '<div class="btns" style="margin-top:20px"><button class="btn primary" data-action="save-exception">Save exception</button></div>';
     } else if (sheet === 'settings') {
@@ -522,8 +516,8 @@
       h += '<div class="field"><span>Appearance</span><div class="seg">' + ['system', 'light', 'dark'].map(function (t) {
         return '<button type="button" class="' + (cfg.theme === t ? 'on' : '') + '" data-action="set-theme" data-theme="' + t + '">' + t[0].toUpperCase() + t.slice(1) + '</button>';
       }).join('') + '</div></div>';
-      h += '<div class="card flat" style="margin-top:16px"><h3>Weekend</h3><div class="field"><span>Other screens allowance</span>' + stepper('weekendOther', cfg.weekendOtherMinutes, 'min') + '</div>' +
-        '<div class="field"><span>Weekend earned time can be used for</span><div class="seg"><button type="button" class="' + (!cfg.weekendEarnedGamingOnly ? 'on' : '') + '" data-action="set-earned-use" data-v="either">Either</button><button type="button" class="' + (cfg.weekendEarnedGamingOnly ? 'on' : '') + '" data-action="set-earned-use" data-v="gaming">Gaming only</button></div></div></div>';
+      h += '<div class="card flat" style="margin-top:16px"><h3>Weekend</h3><div class="field"><span>Guaranteed screen time per weekend day</span>' + stepper('weekendScreen', cfg.weekendScreenMinutes, 'min') + '</div>' +
+        '<p class="hint">Weekdays are 120 min. Earned time adds up to 60 min on weekdays and 180 min on weekends.</p></div>';
       h += '<div class="card flat" style="margin-top:12px"><div class="row between"><div><h3>Morning weightlifting</h3><p class="small muted">Turn off when spring sports begin</p></div>' + toggleHtml('training-enabled', cfg.trainingEnabled) + '</div>';
       if (cfg.trainingEnabled) {
         h += '<div class="field"><span>Days</span><div class="chips">' + days.map(function (n, i) {
@@ -590,11 +584,10 @@
       if (a) openSheet('activity', { id: a.id, mode: 'log', cat: a.cat, desc: a.desc, minutes: a.minutes });
     },
     'pick-cat': function (el) { draft.cat = el.getAttribute('data-cat'); renderSheet(); },
-    'pick-type': function (el) { draft.type = el.getAttribute('data-type'); renderSheet(); },
     'step': function (el) {
       var f = el.getAttribute('data-field'), d = +el.getAttribute('data-d');
       if (f === 'minutes') draft.minutes = Math.min(480, Math.max(15, draft.minutes + d * 15));
-      else if (f === 'weekendOther') state.config.weekendOtherMinutes = Math.min(600, Math.max(0, state.config.weekendOtherMinutes + d * 15));
+      else if (f === 'weekendScreen') state.config.weekendScreenMinutes = Math.min(720, Math.max(0, state.config.weekendScreenMinutes + d * 15));
       else if (f === 'trainingMinutes') { state.config.trainingMinutes = Math.min(180, Math.max(15, C.roundStep(state.config.trainingMinutes) + d * 15)); syncTrainingEntry(); }
       if (sheet === 'settings') save();
       renderSheet(); render();
@@ -627,28 +620,28 @@
         state.day.activities.forEach(function (a) { a.approved = true; }); commit('All entries approved.');
       });
     },
-    'open-session': function () { openSheet('session', { type: 'gaming', minutes: 15, note: '' }); },
+    'open-session': function () { openSheet('session', { minutes: 15, note: '' }); },
     'edit-session': function (el) {
       var s = state.day.sessions.filter(function (x) { return x.id === el.getAttribute('data-id'); })[0];
-      if (s) openSheet('session', { id: s.id, type: s.type, minutes: Math.round(s.ms / C.MIN) });
+      if (s) openSheet('session', { id: s.id, minutes: Math.round(s.ms / C.MIN) });
     },
     'save-session': function () {
       var m = Math.round(+draft.minutes);
       if (!(m >= 0) || m > 900) return toast('Enter minutes between 0 and 900.');
-      if (draft.id) { C.editSession(state, draft.id, m, draft.type); closeSheet(); return commit('Session corrected.'); }
+      if (draft.id) { C.editSession(state, draft.id, m); closeSheet(); return commit('Session corrected.'); }
       if (!m) return toast('Enter at least 1 minute.');
-      C.addSession(state, draft.type, m, (draft.note || '').trim()); closeSheet(); commit('Added ' + m + ' min.');
+      C.addSession(state, 'screen', m, (draft.note || '').trim()); closeSheet(); commit('Added ' + m + ' min.');
     },
     'delete-session': function () {
       var id = draft.id;
       confirmSheet('Delete this session?', 'Its minutes will be removed from today\'s totals.', 'Delete', function () { C.removeById(state.day.sessions, id); commit('Session deleted.'); }, true);
     },
-    'open-exception': function () { openSheet('exception', { text: '', gaming: 0, other: 0 }); },
+    'open-exception': function () { openSheet('exception', { text: '', minutes: 0 }); },
     'save-exception': function () {
       var text = (draft.text || '').trim();
       if (!text) return toast('Describe what you agreed on.');
-      var g = Math.max(0, Math.min(600, Math.round(+draft.gaming || 0))), o = Math.max(0, Math.min(600, Math.round(+draft.other || 0)));
-      state.day.exceptions.push({ id: C.uid(), text: text, gaming: g, other: o }); closeSheet(); commit('Exception recorded for today.');
+      var m = Math.max(0, Math.min(600, Math.round(+draft.minutes || 0)));
+      state.day.exceptions.push({ id: C.uid(), text: text, minutes: m }); closeSheet(); commit('Exception recorded for today.');
     },
     'del-exception': function (el) { C.removeById(state.day.exceptions, el.getAttribute('data-id')); commit(); },
     'toggle-ack': function () { state.day.ack = !state.day.ack; commit(); },
@@ -671,7 +664,6 @@
       }
     },
     'set-theme': function (el) { state.config.theme = el.getAttribute('data-theme'); applyTheme(); save(); renderSheet(); },
-    'set-earned-use': function (el) { state.config.weekendEarnedGamingOnly = el.getAttribute('data-v') === 'gaming'; save(); renderSheet(); render(); },
     'toggle-day': function (el) {
       var d = +el.getAttribute('data-day'), list = state.config.trainingDays, i = list.indexOf(d);
       if (i === -1) list.push(d); else list.splice(i, 1);
@@ -757,12 +749,12 @@
     if (dad) return;
     ensureDay();
     var n = now(), t = state.timer;
-    if (t && (t.kind === 'gaming' || t.kind === 'other') && !t.paused) {
-      var c = C.compute(state, n), out = c[t.kind].remaining <= 0;
-      if (out && !state.day.alerted[t.kind]) {
-        state.day.alerted[t.kind] = true; save();
-        showAlert('Time\'s up', 'Your ' + (t.kind === 'gaming' ? 'gaming' : 'other screen') + ' time for today is used up. Please end the session.');
-      } else if (!out && state.day.alerted[t.kind]) { state.day.alerted[t.kind] = false; save(); }
+    if (t && t.kind === 'screen' && !t.paused) {
+      var c = C.compute(state, n), out = c.screen.remaining <= 0;
+      if (out && !state.day.alerted.screen) {
+        state.day.alerted.screen = true; save();
+        showAlert('Time\'s up', 'Your screen time for today is used up. Please end the session.');
+      } else if (!out && state.day.alerted.screen) { state.day.alerted.screen = false; save(); }
     }
     var active = document.activeElement, typing = active && $('#view').contains(active) && /INPUT|SELECT|TEXTAREA/.test(active.tagName);
     if (typing) return;
