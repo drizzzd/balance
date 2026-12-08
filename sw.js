@@ -1,5 +1,5 @@
 /* Balance service worker: offline app shell. Never touches localStorage, so updates keep all data. */
-var VERSION = 'balance-v1';
+var VERSION = 'balance-v2';
 var SHELL = ['./', './index.html', './core.js', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 

@@ -5,6 +5,7 @@
   var KEY = 'balance.v1', UI_KEY = 'balance.ui';
   var state, ui = { tab: 'today', installDismissed: false, principlesOpen: false };
   var sheet = null, draft = {}, confirmFn = null;
+  var dad = null; // read-only snapshot being viewed by Dad (never saved)
   var $ = function (s) { return document.querySelector(s); };
   var now = function () { return Date.now(); };
 
@@ -17,11 +18,13 @@
     ui.tab = ui.tab || 'today';
   }
   function save() {
+    if (dad) return;
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { toast('Could not save — storage is full or blocked.'); }
   }
   function saveUi() { try { localStorage.setItem(UI_KEY, JSON.stringify({ tab: ui.tab, installDismissed: ui.installDismissed })); } catch (e) {} }
   function ensureDay() {
+    if (dad) return;
     if (C.rollover(state, now())) {
       save();
       if (state.notice) { toast(state.notice); state.notice = ''; save(); }
@@ -66,6 +69,7 @@
   /* ---------- render ---------- */
   var TITLES = { today: 'Today', log: 'Activity Log', morning: 'Morning Preflight', agreement: 'Agreement' };
   function render() {
+    if (dad) return renderDad();
     var n = now(), c = C.compute(state, n);
     $('#hdr-eyebrow').textContent = keyToLabel(state.day.date, { weekday: 'short', month: 'short', day: 'numeric' }) + ' · ' + (c.weekend ? 'Weekend' : 'Weekday');
     $('#hdr-title').textContent = TITLES[ui.tab];
@@ -86,21 +90,36 @@
   function viewToday(c, n) {
     var h = '<div class="stack">';
     if (!isStandalone() && !ui.installDismissed) h += installCard();
+    h += preflightCard(c);
     h += timerCard(c, n);
-    if (c.schoolMorning && !c.checklist.complete) {
-      h += '<button class="card warn row" style="text-align:left;width:100%" data-action="tab" data-tab="morning">' +
-        '<div class="ring" style="--p:' + Math.round(c.checklist.count / c.checklist.total * 100) + '"><span>' + c.checklist.count + '/' + c.checklist.total + '</span></div>' +
-        '<div class="grow" style="flex:1"><h3>' + (c.checklist.sleepShort ? 'Sleep comes first' : 'Morning Preflight') + '</h3><p class="small muted">' +
-        (c.checklist.sleepShort ? 'Under eight hours of sleep — skip morning screens today.' : 'Finish your checklist before any recreational screens this morning.') + '</p></div>' + I.chevron + '</button>';
-    }
     if (c.training) h += trainingCard();
     h += balanceCard('gaming', c, n) + balanceCard('other', c, n) + earnedCard(c);
     if (c.overLimit >= 1) h += '<div class="card warn"><h3>Over today\'s limit by ' + C.fmtMin(c.overLimit) + '</h3><p class="small muted" style="margin-top:4px">Log it honestly — talk it through with Dad when you review the day.</p></div>';
     h += screenLogCard();
     h += flexibilityCard(c);
     h += summaryCard(c);
-    h += principlesCard();
     return h + '</div>';
+  }
+
+  function checkItems(cl, readOnly) {
+    return cl.items.map(function (it) {
+      return '<' + (readOnly ? 'div' : 'button') + ' class="check' + (it.done ? ' on' : '') + '"' + (readOnly ? '' : ' data-action="check" data-id="' + it.id + '"' + (it.locked ? ' disabled' : '')) +
+        '><span class="box">' + I.check + '</span><span class="label">' + esc(it.label) +
+        (it.locked ? '<br><span class="small muted">Set from bedtime and wake-up times</span>' : '') + '</span></' + (readOnly ? 'div' : 'button') + '>';
+    }).join('');
+  }
+  function preflightCard(c) {
+    if (!c.schoolDay) return '';
+    var cl = c.checklist;
+    if (cl.complete) {
+      return '<button class="card tint row" style="text-align:left;width:100%" data-action="tab" data-tab="morning"><span class="box on">' + I.check + '</span>' +
+        '<div style="flex:1"><h3>Preflight complete</h3><p class="small muted">Ready means ready.' + (cl.sleepMins !== null ? ' Slept ' + C.fmtSleep(cl.sleepMins) + '.' : '') + '</p></div>' + I.chevron + '</button>';
+    }
+    return '<div class="card' + (c.schoolMorning ? ' warn' : '') + '"><div class="row between"><h2>Morning Preflight</h2><span class="pill num">' + cl.count + ' of ' + cl.total + '</span></div>' +
+      '<p class="small muted" style="margin-top:4px">' + (cl.sleepShort ? 'Under eight hours of sleep — skip morning recreational screens today.' : 'Complete every item before recreational screens on school mornings.') + '</p>' +
+      '<div class="bar green" style="margin:12px 0 4px"><i style="width:' + Math.round(cl.count / cl.total * 100) + '%"></i></div>' +
+      '<div>' + checkItems(cl, false) + '</div>' +
+      '<button class="linkbtn" data-action="tab" data-tab="morning">Enter bedtime and wake-up times</button></div>';
   }
 
   function installCard() {
@@ -227,7 +246,9 @@
       rows.map(function (r) { return '<div class="sumrow"><span class="muted">' + r[0] + '</span><b class="num">' + esc(r[1]) + '</b></div>'; }).join('') + '</div>' +
       '<button class="check' + (d.ack ? ' on' : '') + '" data-action="toggle-ack" style="margin-top:6px"><span class="box">' + I.check + '</span><span class="label" style="font-weight:600">I confirm that my log is accurate and reflects genuine effort.</span></button>' +
       '<button class="check' + (d.parentReviewed ? ' on' : '') + '" data-action="toggle-parent"><span class="box">' + I.check + '</span><span class="label">Parent review <span class="muted small">(optional)</span></span></button>' +
-      '<div class="btns"><button class="btn primary" data-action="copy-summary">Copy Daily Summary</button></div></div>';
+      '<div class="btns"><button class="btn primary" data-action="send-dad">Send to Dad</button></div>' +
+      '<div class="btns" style="margin-top:10px"><button class="btn" data-action="copy-summary">Copy Daily Summary</button></div>' +
+      '<p class="hint">Send to Dad shares a private link to a read-only view of today, exactly as it looks right now.</p></div>';
     return h;
   }
 
@@ -243,10 +264,6 @@
     'The purpose is independence and self-regulation, not simply compliance.'
   ];
   function principlesList() { return '<ul class="principles">' + PRINCIPLES.map(function (p) { return '<li>' + p + '</li>'; }).join('') + '</ul>'; }
-  function principlesCard() {
-    return '<div class="card flat"><button class="row between" style="width:100%;background:none;border:0;padding:0" data-action="toggle-principles"><h3>Remember</h3><span class="small muted">' + (ui.principlesOpen ? 'Hide' : 'Show') + '</span></button>' +
-      (ui.principlesOpen ? '<div style="margin-top:8px">' + principlesList() + '</div>' : '<p class="small muted" style="margin-top:6px">Downtime is allowed. Effort matters more than performance.</p>') + '</div>';
-  }
 
   /* Activity log */
   function viewLog(c, n) {
@@ -303,10 +320,7 @@
     } else h += '<p class="hint">Optional. Enter both times to calculate your sleep automatically.</p>';
     h += '<p class="hint">Eight hours is the mandatory minimum. Staying up late or waking early to gain screen time isn\'t permitted.</p></div>';
 
-    h += '<div class="card" style="padding-top:6px;padding-bottom:6px">' + cl.items.map(function (it) {
-      return '<button class="check' + (it.done ? ' on' : '') + '" data-action="check" data-id="' + it.id + '"' + (it.locked ? ' disabled' : '') + '><span class="box">' + I.check + '</span><span class="label">' + esc(it.label) +
-        (it.locked ? '<br><span class="small muted">Set from your bedtime and wake-up times</span>' : '') + '</span></button>';
-    }).join('') + '</div>';
+    h += '<div class="card" style="padding-top:6px;padding-bottom:6px">' + checkItems(cl, false) + '</div>';
     h += '<div class="card tint"><p class="statement">Ready means ready. I can walk out the door immediately when my family is ready to leave.</p>' +
       '<p class="hint">Once everything is complete, I may use my available screen time until we leave. Morning screen time counts toward my daily allowance.</p></div>';
     return h + '</div>';
@@ -350,6 +364,116 @@
       (review ? '<p class="hint">Trial review: <b>' + keyToLabel(review) + '</b></p>' : '') + '</div>';
     h += '<div class="card flat"><h3>Your data</h3><p class="small muted" style="margin-top:6px">Balance has no accounts, servers or tracking. Everything is stored only on this phone. Clearing Safari\'s website data or deleting the Home Screen app erases it, including these acknowledgments. Updates to the app keep your data.</p></div>';
     return h + '</div>';
+  }
+
+  /* ---------- Send to Dad: a read-only snapshot carried in the link's #fragment (never sent to any server) ---------- */
+  function b64u(bytes) {
+    var bin = '', CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function unb64u(str) {
+    var bin = atob(str.replace(/-/g, '+').replace(/_/g, '/')), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function encodeSnap(obj) {
+    var bytes = new TextEncoder().encode(JSON.stringify(obj));
+    if (window.CompressionStream) {
+      var stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+      return new Response(stream).arrayBuffer().then(function (buf) { return 'z' + b64u(new Uint8Array(buf)); });
+    }
+    return Promise.resolve('j' + b64u(bytes));
+  }
+  function decodeSnap(code) {
+    var bytes = unb64u(code.slice(1));
+    if (code[0] === 'j') return Promise.resolve(JSON.parse(new TextDecoder().decode(bytes)));
+    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Response(stream).text().then(JSON.parse);
+  }
+  function makeSnapshot() {
+    var n = now(), t = state.timer, d = state.day;
+    return {
+      v: 1, at: n, config: state.config, agreement: state.agreement,
+      day: {
+        date: d.date, checklist: d.checklist, bedtime: d.bedtime, wake: d.wake, training: d.training, noSchool: d.noSchool,
+        ack: d.ack, parentReviewed: d.parentReviewed, exceptions: d.exceptions,
+        sessions: d.sessions.map(function (x) { return { id: x.id, type: x.type, ms: Math.round(x.ms), startedAt: x.startedAt, manual: x.manual, note: x.note, edited: x.edited }; }),
+        activities: d.activities
+      },
+      timer: t ? { kind: t.kind, cat: t.cat, desc: t.desc, paused: !!t.paused, accumulated: C.timerElapsed(t, n), startedAt: n, firstStartedAt: t.firstStartedAt } : null
+    };
+  }
+  function sendToDad() {
+    encodeSnap(makeSnapshot()).then(function (code) {
+      var url = location.origin + location.pathname + '#dad=' + code;
+      var text = 'Balance — my day so far';
+      if (navigator.share) {
+        navigator.share({ title: 'Balance', text: text, url: url }).catch(function (e) { if (e && e.name !== 'AbortError') copyLink(url); });
+      } else copyLink(url);
+    }).catch(function () { toast('Could not create the link.'); });
+  }
+  function copyLink(url) {
+    var ok = function () { toast('Link copied — paste it in a text to Dad.'); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(url).then(ok, function () { fallbackCopy(url) && ok(); });
+    else if (fallbackCopy(url)) ok();
+  }
+
+  function renderDad() {
+    var n = dad.at, c = C.compute(state, n), d = state.day;
+    var asOf = new Date(dad.at), stale = d.date !== C.dateKey(new Date());
+    $('#hdr-eyebrow').textContent = 'Dad view · ' + keyToLabel(d.date, { weekday: 'short', month: 'short', day: 'numeric' }) + ' · ' + (c.weekend ? 'Weekend' : 'Weekday');
+    $('#hdr-title').textContent = 'Cash\'s day';
+    document.title = 'Balance — Dad view';
+    var h = '<div class="stack">';
+    h += '<div class="card ' + (stale ? 'warn' : 'tint') + '"><div class="row between"><h3>As of ' + asOf.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + (stale ? ', ' + asOf.toLocaleDateString(undefined, { weekday: 'long' }) : '') + '</h3><span class="pill">Read-only</span></div>' +
+      '<p class="small muted" style="margin-top:6px">' + (stale ? 'This snapshot is from an earlier day. ' : '') + 'This is what Cash\'s app showed when he sent it. For an update, ask him to tap Send to Dad again. Approvals are made together on his phone.</p></div>';
+    var t = state.timer;
+    if (t) {
+      var el = C.timerElapsed(t, n);
+      h += '<div class="card timer"><div class="row between"><span class="small" style="font-weight:600">' + (t.kind === 'activity' ? esc(C.catName(t.cat)) : t.kind === 'gaming' ? 'Gaming' : 'Other screens') + '</span><span class="pill">' + (t.paused ? 'Paused' : 'Running') + '</span></div>' +
+        '<div class="clock">' + C.fmtClockMs(el) + '</div><p class="small muted">' + (t.kind === 'activity' ? (t.desc ? esc(t.desc) + ' · ' : '') + 'activity timer when sent' : 'elapsed when sent') + '</p></div>';
+    }
+    if (c.schoolDay) {
+      h += '<div class="card"><div class="row between"><h2>Morning Preflight</h2><span class="pill' + (c.checklist.complete ? ' green' : '') + ' num">' + c.checklist.count + ' of ' + c.checklist.total + '</span></div>' +
+        (c.checklist.sleepMins !== null ? '<p class="small' + (c.checklist.sleepShort ? ' hint warn' : ' muted') + '" style="margin-top:6px">Reported sleep: <b>' + C.fmtSleep(c.checklist.sleepMins) + '</b> (bed ' + C.fmtClock(d.bedtime) + ', up ' + C.fmtClock(d.wake) + ')</p>' : '') +
+        '<div style="margin-top:6px">' + checkItems(c.checklist, true) + '</div></div>';
+    }
+    if (c.training) h += '<div class="card"><div class="row between"><h3>' + esc(state.config.trainingLabel) + '</h3><span class="pill' + (d.training.done ? ' green' : '') + '">' + (d.training.done ? 'Completed' : d.training.exception ? 'Excused · ' + esc(d.training.exception) : 'Not yet') + '</span></div></div>';
+    ['gaming', 'other'].forEach(function (kind) {
+      var b = c[kind], total = b.used + b.remaining, pct = total > 0 ? Math.min(100, b.used / total * 100) : 0;
+      h += '<div class="card"><div class="row between"><h2>' + (kind === 'gaming' ? 'Gaming' : 'Other screens') + '</h2><span class="small muted num">' + b.guaranteed + ' min guaranteed</span></div>' +
+        '<div style="margin-top:12px" class="big">' + minsLeft(b.remaining) + '<small>min left</small></div>' +
+        '<div class="bar' + (b.remaining <= 0 && b.used > 0 ? ' over' : '') + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+        '<div class="meta"><span class="num">Used ' + C.fmtMin(b.used) + (b.earnedUsed >= 1 ? ' (' + Math.round(b.earnedUsed) + ' earned)' : '') + '</span></div></div>';
+    });
+    var e = c.earned;
+    h += '<div class="card"><div class="row between"><h2>Earned bonus</h2><span class="small muted num">up to ' + e.cap + ' min</span></div>' +
+      '<div style="margin-top:12px" class="big">' + minsLeft(e.left) + '<small>min available</small></div>' +
+      '<div class="bar green"><i style="width:' + (e.cap ? e.approved / e.cap * 100 : 0).toFixed(1) + '%"></i></div>' +
+      '<div class="meta"><span class="num">Approved ' + Math.round(e.approved) + ' · used ' + Math.round(e.used) + '</span><span>' + (e.pending >= 1 ? Math.round(e.pending) + ' awaiting approval' : '') + '</span></div></div>';
+    if (c.overLimit >= 1) h += '<div class="card warn"><h3>Over the limit by ' + C.fmtMin(c.overLimit) + '</h3></div>';
+    h += '<div class="card"><div class="row between"><h3>Qualifying activities</h3><span class="small muted num">' + C.fmtMin(c.activityMinutes) + ' · ' + c.categoryCount + ' categor' + (c.categoryCount === 1 ? 'y' : 'ies') + '</span></div>';
+    if (!d.activities.length) h += '<p class="empty">No activities logged.</p>';
+    else h += '<div class="list" style="margin-top:6px">' + d.activities.map(function (a, i) {
+      return '<div class="item"><div class="grow"><div class="title">' + esc(a.desc || C.catName(a.cat)) + '</div><div class="sub">' + C.catName(a.cat, true) + ' · ' + a.minutes + ' min · ' + (c.entryEarned[i] ? '+' + c.entryEarned[i] + ' earned' : 'over daily cap') + '</div></div>' +
+        '<span class="pill' + (a.approved ? ' green' : '') + '">' + (a.approved ? 'Approved' : 'Pending') + '</span></div>';
+    }).join('') + '</div>';
+    h += '</div>';
+    h += '<div class="card"><h3>Screen log</h3>' + (d.sessions.length ? '<div class="list" style="margin-top:6px">' + d.sessions.slice().reverse().map(function (x) {
+      var when = x.startedAt ? new Date(x.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Manual entry';
+      return '<div class="item"><div class="grow"><div class="title">' + (x.type === 'gaming' ? 'Gaming' : 'Other screens') + '</div><div class="sub">' + when + (x.note ? ' · ' + esc(x.note) : '') + (x.edited ? ' · corrected' : '') + '</div></div><span class="num" style="font-weight:600">' + C.fmtMin(x.ms / C.MIN) + '</span></div>';
+    }).join('') + '</div>' : '<p class="empty">No finished sessions.</p>') + '</div>';
+    if (d.exceptions.length) h += '<div class="card"><h3>Agreed exceptions</h3><div class="list" style="margin-top:6px">' + d.exceptions.map(function (x) {
+      var bits = []; if (+x.gaming) bits.push('+' + x.gaming + ' gaming'); if (+x.other) bits.push('+' + x.other + ' other');
+      return '<div class="item"><div class="grow"><div class="title">' + esc(x.text) + '</div><div class="sub">' + (bits.join(' · ') || 'Agreed together') + '</div></div></div>';
+    }).join('') + '</div></div>';
+    h += '<div class="card"><h3>Accountability</h3><div style="margin-top:6px">' +
+      '<div class="sumrow"><span class="muted">Log confirmed accurate by Cash</span><b>' + (d.ack ? 'Yes' : 'Not yet') + '</b></div>' +
+      '<div class="sumrow"><span class="muted">Parent review</span><b>' + (d.parentReviewed ? 'Done' : 'Not yet') + '</b></div>' +
+      '<div class="sumrow"><span class="muted">Agreement</span><b>' + (state.agreement.cashAt && state.agreement.dadAt ? 'Review ' + keyToLabel(C.reviewDate(state.agreement), { month: 'short', day: 'numeric' }) : 'Not yet agreed by both') + '</b></div></div>' +
+      '<div class="btns"><button class="btn" data-action="dad-copy">Copy summary</button><button class="btn primary" data-action="dad-close">Done</button></div></div>';
+    $('#view').innerHTML = h + '</div>';
   }
 
   /* ---------- sheets ---------- */
@@ -530,7 +654,9 @@
     'toggle-ack': function () { state.day.ack = !state.day.ack; commit(); },
     'toggle-parent': function () { state.day.parentReviewed = !state.day.parentReviewed; commit(); },
     'copy-summary': function () { copyText(C.summaryText(state, now())); },
-    'toggle-principles': function () { ui.principlesOpen = !ui.principlesOpen; render(); },
+    'send-dad': sendToDad,
+    'dad-copy': function () { copyText(C.summaryText(state, dad.at)); },
+    'dad-close': function () { location.replace(location.pathname); },
     'check': function (el) {
       var id = el.getAttribute('data-id'); state.day.checklist[id] = !state.day.checklist[id]; commit();
       var c = C.compute(state, now());
@@ -628,6 +754,7 @@
   /* ---------- clock ---------- */
   var lastFull = 0;
   function tick(force) {
+    if (dad) return;
     ensureDay();
     var n = now(), t = state.timer;
     if (t && (t.kind === 'gaming' || t.kind === 'other') && !t.paused) {
@@ -643,7 +770,22 @@
   }
 
   /* ---------- boot ---------- */
-  load(); ensureDay(); applyTheme(); render();
+  function boot() {
+    var m = location.hash.match(/^#dad=([zj][A-Za-z0-9_-]+)/);
+    load();
+    if (!m) { dad = null; document.body.classList.remove('dad'); ensureDay(); applyTheme(); render(); return; }
+    var theme = state.config.theme;
+    decodeSnap(m[1]).then(function (snap) {
+      dad = snap; document.body.classList.add('dad');
+      state = C.normalize({ config: snap.config, agreement: snap.agreement, day: snap.day, timer: snap.timer }, snap.at);
+      state.config.theme = theme; applyTheme(); render(); window.scrollTo(0, 0);
+    }).catch(function () {
+      dad = null; history.replaceState(null, '', location.pathname); ensureDay(); applyTheme(); render();
+      toast('That Dad link could not be opened. Ask Cash to send a new one.');
+    });
+  }
+  boot();
+  window.addEventListener('hashchange', boot);
   setInterval(function () { tick(false); }, 1000);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
