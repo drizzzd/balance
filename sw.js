@@ -1,7 +1,7 @@
 /* Balance service worker: offline app shell. Never touches localStorage, so updates keep all data. */
-var VERSION = 'balance-v4';
+var VERSION = 'balance-v5';
 var SHELL = ['./', './index.html', './core.js', './app.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
+  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png', './fonts/press-start-2p.woff2', './fonts/vt323.woff2'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));

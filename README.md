@@ -11,3 +11,5 @@ all data is stored only on the phone in `localStorage`.
 
 Files: `index.html` (layout + styles), `core.js` (rules and calculations), `app.js` (interface),
 `sw.js` (offline support), `manifest.webmanifest` + `icons/` (Home Screen app).
+
+Fonts: Press Start 2P and VT323, bundled under the SIL Open Font License (see `fonts/`).

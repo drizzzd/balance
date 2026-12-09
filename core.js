@@ -7,7 +7,7 @@
 
   var RULES = {
     screenWeekday: 120,               // 60 gaming + 60 other, now one shared allowance
-    earnedCap: { weekday: 60, weekend: 180 },
+    earnedCap: { weekday: 120, weekend: 180 },
     sleepMinimum: 480
   };
 
@@ -23,6 +23,8 @@
     { id: 'household', name: 'Household contributions', short: 'Household',
       examples: 'Chores, cleaning, yard work, cooking, organizing and home improvement.' }
   ];
+
+  var ACHIEVEMENT_KINDS = ['Raised a grade', 'Teacher recognition', 'Award or accolade', 'Personal best', 'Other'];
 
   var CHECKLIST = [
     { id: 'sleep', label: 'Get at least eight hours of sleep.' },
@@ -43,7 +45,8 @@
     trainingMinutes: 60,
     trainingLabel: 'Football morning weightlifting',
     schoolMorningEnds: '12:00',      // before this time on school days, the Preflight gate applies
-    theme: 'system'
+    theme: 'system',
+    dadPinHash: ''                   // optional; when set, Dad approvals need the PIN
   };
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -65,6 +68,10 @@
       bedtime: '', wake: '',
       training: { done: false, exception: '' },
       exceptions: [],    // {id, text, minutes}
+      achievements: [],  // {id, kind, desc, minutes, approved}  — level-up bonus, not capped
+      rolledIn: 0,       // minutes banked yesterday for today
+      rolledOut: 0,      // minutes banked today for tomorrow
+      freeDay: false,    // Dad-approved: no screen restrictions today
       noSchool: false,
       ack: false, parentReviewed: false,
       alerted: {}
@@ -78,6 +85,7 @@
       agreement: { cashAt: null, dadAt: null },
       day: freshDay(dateKey(new Date(now))),
       timer: null,
+      bank: null,        // {forDate, minutes} rolled-over time waiting for the next day
       notice: ''
     };
   }
@@ -92,6 +100,7 @@
     s.agreement = Object.assign({ cashAt: null, dadAt: null }, s.agreement || {});
     s.day = s.day && s.day.date ? Object.assign(freshDay(s.day.date), s.day) : d.day;
     if (s.timer === undefined) s.timer = null;
+    if (s.bank === undefined) s.bank = null;
     // one shared screen-time model: fold any older gaming/other records into "screen"
     s.day.sessions.forEach(function (x) { x.type = 'screen'; });
     s.day.exceptions.forEach(function (e) {
@@ -129,6 +138,8 @@
       }
     }
     state.day = freshDay(key);
+    if (state.bank && state.bank.forDate === key) state.day.rolledIn = +state.bank.minutes || 0;
+    state.bank = null; // banked time is for the following day only
     return true;
   }
 
@@ -169,6 +180,8 @@
     return !!c.trainingEnabled && c.trainingDays.indexOf(weekdayOf(state.day.date)) !== -1;
   }
 
+  function nextKey(k) { var d = parseKey(k); d.setDate(d.getDate() + 1); return dateKey(d); }
+
   function earnedValues(activities, cap) {
     // Earned value of each entry in list order, honoring the daily cap.
     var used = 0;
@@ -200,23 +213,29 @@
     var cap = weekend ? RULES.earnedCap.weekend : RULES.earnedCap.weekday;
     var earnedApproved = Math.min(cap, approvedTotal);
     var earnedPotential = Math.min(cap, actTotal);
+    var achApproved = 0, achPending = 0;
+    (day.achievements || []).forEach(function (a) { if (a.approved) achApproved += a.minutes; else achPending += a.minutes; });
+    var rolledIn = +day.rolledIn || 0, rolledOut = +day.rolledOut || 0;
+    var bonus = earnedApproved + achApproved;
 
-    // Guaranteed minutes are used first, then approved earned minutes.
-    var over = Math.max(0, used - guaranteed);
-    var earnedUsed = Math.min(over, earnedApproved);
-    var earnedLeft = Math.max(0, earnedApproved - over);
-    var overLimit = Math.max(0, over - earnedApproved);
-    var remaining = Math.max(0, guaranteed - used) + earnedLeft;
+    // Order of use: guaranteed, then rolled-over, then bonus (activity + level-ups). Rolling time out spends it today.
+    var total = guaranteed + rolledIn + bonus;
+    var spent = used + rolledOut;
+    var bonusUsed = Math.min(bonus, Math.max(0, spent - guaranteed - rolledIn));
+    var remaining = Math.max(0, total - spent);
+    var overLimit = day.freeDay ? 0 : Math.max(0, spent - total);
 
     var cl = checklistStatus(day);
     var morning = isSchoolMorning(state, now);
 
     return {
       weekend: weekend,
-      screen: { guaranteed: guaranteed, used: used, remaining: remaining, earnedUsed: earnedUsed, extra: extra,
-        total: guaranteed + earnedApproved },
-      earned: { cap: cap, approved: earnedApproved, potential: earnedPotential, pending: Math.max(0, earnedPotential - earnedApproved),
-        used: earnedUsed, left: earnedLeft },
+      screen: { guaranteed: guaranteed, used: used, remaining: remaining, earnedUsed: bonusUsed, extra: extra,
+        total: total, rolledIn: rolledIn, rolledOut: rolledOut },
+      freeDay: !!day.freeDay,
+      achievements: { approved: achApproved, pending: achPending },
+      bonus: { total: bonus, used: bonusUsed, left: Math.max(0, bonus - bonusUsed) },
+      earned: { cap: cap, approved: earnedApproved, potential: earnedPotential, pending: Math.max(0, earnedPotential - earnedApproved) },
       overLimit: overLimit,
       activityMinutes: actTotal,
       categoryMinutes: cats,
@@ -225,7 +244,7 @@
       checklist: cl,
       schoolDay: isSchoolDay(state),
       schoolMorning: morning,
-      morningLocked: morning && !cl.complete,
+      morningLocked: morning && !cl.complete && !day.freeDay,
       training: trainingToday(state)
     };
   }
@@ -242,6 +261,7 @@
         ? 'Less than eight hours of sleep — skip morning screens today. Screens open again after ' + fmtClock(state.config.schoolMorningEnds) + '.'
         : 'Finish the Morning Preflight Checklist first.' };
     }
+    if (c.freeDay) return { ok: true };
     if (c.screen.remaining < 1 / 60) return { ok: false, reason: 'No screen time remaining today.' };
     return { ok: true };
   }
@@ -335,6 +355,36 @@
     state.day.training.exception = reason || '';
   }
 
+  function rollOver(state, now) {
+    if (state.timer && state.timer.kind === 'screen') return { ok: false, reason: 'End your screen time session first.' };
+    var c = compute(state, now);
+    if (c.freeDay) return { ok: false, reason: 'Nothing to roll over on a Free Day.' };
+    var m = Math.floor(c.screen.remaining + 1e-6);
+    if (m < 1) return { ok: false, reason: 'No unused time to roll over.' };
+    var tomorrow = nextKey(state.day.date);
+    state.day.rolledOut = (+state.day.rolledOut || 0) + m;
+    state.bank = { forDate: tomorrow, minutes: (state.bank && state.bank.forDate === tomorrow ? +state.bank.minutes : 0) + m };
+    return { ok: true, minutes: m };
+  }
+
+  function undoRollover(state) {
+    state.day.rolledOut = 0;
+    state.bank = null;
+  }
+
+  function addAchievement(state, kind, desc, minutes) {
+    var a = { id: uid(), kind: kind, desc: desc || '', minutes: roundStep(minutes), approved: false };
+    state.day.achievements.push(a);
+    return a;
+  }
+
+  function hashPin(pin) {
+    // small, dependency-free hash (FNV-1a, salted) — keeps the PIN from sitting in storage as plain text
+    var str = 'balance:' + pin, h = 0x811c9dc5;
+    for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16);
+  }
+
   function reviewDate(agreement) {
     if (!agreement.cashAt || !agreement.dadAt) return null;
     var later = agreement.cashAt > agreement.dadAt ? agreement.cashAt : agreement.dadAt;
@@ -372,11 +422,15 @@
     var c = compute(state, now), d = state.day;
     var date = parseKey(d.date).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
     var lines = ['Balance — ' + date + ' (' + (c.weekend ? 'weekend' : 'weekday') + ')', ''];
+    if (c.freeDay) lines.push('FREE DAY (approved by Dad) — no screen limits');
     lines.push('Screen time used: ' + fmtMin(c.screen.used) + ' (' + c.screen.guaranteed + ' guaranteed)');
+    if (c.screen.rolledIn) lines.push('Rolled over from yesterday: ' + fmtMin(c.screen.rolledIn));
     var catParts = Object.keys(c.categoryMinutes).map(function (k) { return catName(k, true) + ' ' + c.categoryMinutes[k]; });
     lines.push('Qualifying activity: ' + fmtMin(c.activityMinutes) + (catParts.length ? ' (' + catParts.join(', ') + ')' : ''));
-    lines.push('Earned minutes: ' + Math.round(c.earned.approved) + ' approved' + (c.earned.pending ? ', ' + Math.round(c.earned.pending) + ' awaiting approval' : '') + ', ' + Math.round(c.earned.used) + ' used');
-    lines.push('Screen time remaining: ' + fmtMin(c.screen.remaining));
+    lines.push('Earned minutes: ' + Math.round(c.earned.approved) + ' approved' + (c.earned.pending ? ', ' + Math.round(c.earned.pending) + ' awaiting approval' : '') + '; bonus used ' + Math.round(c.bonus.used));
+    d.achievements.forEach(function (a) { lines.push('Level up: ' + a.kind + (a.desc ? ' — ' + a.desc : '') + ' (+' + a.minutes + ' min, ' + (a.approved ? 'approved' : 'pending') + ')'); });
+    if (!c.freeDay) lines.push('Screen time remaining: ' + fmtMin(c.screen.remaining));
+    if (c.screen.rolledOut) lines.push('Rolled over to tomorrow: ' + fmtMin(c.screen.rolledOut));
     if (c.overLimit >= 1) lines.push('Over limit by: ' + fmtMin(c.overLimit));
     lines.push('Morning checklist: ' + (c.schoolDay ? c.checklist.count + '/' + c.checklist.total + (c.checklist.complete ? ' complete' : '') : 'not a school day'));
     if (c.checklist.sleepMins !== null) lines.push('Sleep reported: ' + fmtSleep(c.checklist.sleepMins));
@@ -391,7 +445,8 @@
   }
 
   var api = {
-    MIN: MIN, STEP: STEP, RULES: RULES, CATEGORIES: CATEGORIES, CHECKLIST: CHECKLIST, DEFAULT_CONFIG: DEFAULT_CONFIG,
+    MIN: MIN, STEP: STEP, ACHIEVEMENT_KINDS: ACHIEVEMENT_KINDS, nextKey: nextKey, rollOver: rollOver, undoRollover: undoRollover,
+    addAchievement: addAchievement, hashPin: hashPin, RULES: RULES, CATEGORIES: CATEGORIES, CHECKLIST: CHECKLIST, DEFAULT_CONFIG: DEFAULT_CONFIG,
     dateKey: dateKey, parseKey: parseKey, isWeekendKey: isWeekendKey, weekdayOf: weekdayOf, startOfDay: startOfDay,
     freshDay: freshDay, defaultState: defaultState, normalize: normalize, rollover: rollover,
     timerElapsed: timerElapsed, sleepMinutes: sleepMinutes, checklistStatus: checklistStatus,
